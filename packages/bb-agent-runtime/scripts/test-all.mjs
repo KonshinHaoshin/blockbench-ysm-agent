@@ -30,8 +30,8 @@ if (!quick) {
   if (!run('e2e HTTP+SSE', ['packages/bb-agent-runtime/scripts/e2e.mjs', '--transport=http'])) process.exit(1)
 }
 
-// 2) Host 插件全工具集成冒烟
-if (!run('hosttest', ['packages/dsh-blockbench-agent/test/host-smoke.mjs'])) process.exit(1)
+// 2) MCP Core 全工具集成冒烟
+if (!run('hosttest', ['packages/blockbench-mcp/test/host-smoke.mjs'])) process.exit(1)
 
 // 3) 动画语义 diff：hosttest 产物 pack vs 模板；缺失时退回 workspace/default
 const template = path.join(REPO_ROOT, 'dist', 'bb-agent-app', 'templates', 'ysm_default')

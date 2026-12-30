@@ -3,7 +3,7 @@
  *
  * 架构选择：**跑 Python，而不是给插件加原生 Node 依赖**。
  *   - `onnxruntime-node` 是原生模块（含多平台二进制，100MB+），分发到别人机器上容易炸；
- *   - DSH 自带 Python，`pip install onnxruntime` 约 15MB，跨平台稳；
+ *   - 系统 Python + `pip install onnxruntime` 约 15MB，跨平台稳；
  *   - 走子进程 + JSON，边界清晰，失败不影响宿主。
  *
  * 模型（SAM2.1 hiera-tiny int8，共约 59MB）**不在包里**，首次使用下载到用户缓存目录。
@@ -31,19 +31,12 @@ export const SEG_MODEL_FILES = [
 ]
 export const SEG_MODEL_TOTAL_MB = SEG_MODEL_FILES.reduce((a, [, mb]) => a + mb, 0)
 
-/** 常见 Python 位置（DSH 自带优先）。 */
+/** 常见 Python 位置（环境变量优先，其次系统 PATH）。 */
 export function pythonCandidates() {
   const list = []
-  if (process.env.DSH_PYTHON) list.push(process.env.DSH_PYTHON)
-  // DSH 运行时自带的 python
-  const dshRoot = process.env.DSH_RUNTIME_ROOT
-  if (dshRoot) list.push(path.join(dshRoot, 'dependencies', 'python', 'python.exe'))
-  const home = os.homedir()
-  list.push(
-    path.join(home, '.dsh', 'dsh-runtimes', 'dsh-primary-runtime', 'dependencies', 'python', 'python.exe'),
-    path.join(home, '.dsh', 'dsh-runtimes', 'dsh-primary-runtime', 'dependencies', 'python', 'bin', 'python3'),
-    'python.exe', 'python3', 'python',
-  )
+  if (process.env.BB_PYTHON) list.push(process.env.BB_PYTHON)
+  if (process.env.PYTHON) list.push(process.env.PYTHON)
+  list.push('python.exe', 'python3', 'python')
   return list
 }
 

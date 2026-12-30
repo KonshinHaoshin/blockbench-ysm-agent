@@ -9,9 +9,9 @@
 
 | 文件 | 什么时候读 |
 |---|---|
-| `packages/dsh-blockbench-agent/reference/blockbench-ysm-playbook.md` | 开工前读 §0 铁律/§3 填缝 inflate/§4 骨架与命名/§8 arm 与交付/§9 MoLang |
-| `packages/dsh-blockbench-agent/reference/ysm-corpus-rules.md` | 查统计数字（比例/块数/贴图/部位预算）时 |
-| `packages/dsh-blockbench-agent/assets/delegation-brief.md` | 子代理开工前（任务书模板与回报格式） |
+| `packages/blockbench-mcp/reference/blockbench-ysm-playbook.md` | 开工前读 §0 铁律/§3 填缝 inflate/§4 骨架与命名/§8 arm 与交付/§9 MoLang |
+| `packages/blockbench-mcp/reference/ysm-corpus-rules.md` | 查统计数字（比例/块数/贴图/部位预算）时 |
+| `packages/blockbench-mcp/assets/delegation-brief.md` | 子代理开工前（任务书模板与回报格式） |
 | `docs/23-眼睛头发与角实证分析.md` | 做眼睛/头发/角之前必读（逐模型实证配方与常见错误） |
 | `docs/17-子智能体委派规范.md` | 主代理分配任务前 |
 
@@ -687,7 +687,9 @@ bb_look({isolate:"Skirt", zoom:1.6, cells:[{view:"front"},{camera:{azimuth:40,el
 | 动画 | `bb_animation_create/patch/delete/list` | 关键帧/控制器 |
 | 交付 | `bb_validate` `bb_save_project` `bb_export_ysm` | 校验/保存/导出 |
 
-（`bb_show_gui`/`bb_hide_gui` 在契约中有定义，当前默认不暴露，由 `/show` `/hide` 命令接管；改动 exposeGuiTools 后计数会变。）
+| 窗口 | `bb_show_gui` `bb_hide_gui` | 显示/隐藏后台 Blockbench 窗口，人机交接 |
+
+（MCP 模式下全部 44 个 `bb_*` 工具默认暴露；可通过 `--no-gui-tools` 或 `BB_EXPOSE_GUI_TOOLS=false` 隐藏 GUI 工具。）
 
 ## 附录 B · 常见美术错误
 

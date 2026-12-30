@@ -185,7 +185,7 @@ export function computeTiers(f = {}) {
  * @returns {Promise<object>} 报告
  */
 export async function probeEnvironment(p = {}) {
-  const installDir = p.installDir || path.join(os.homedir(), '.dsh-seethrough')
+  const installDir = p.installDir || path.join(os.homedir(), '.blockbench-seethrough')
   const [gpus, diskGB, comfy] = await Promise.all([
     probeNvidia(),
     freeDiskGB(installDir),
@@ -222,7 +222,7 @@ export async function probeEnvironment(p = {}) {
  * @param {string} [opt.installDir]
  */
 export function planInstall(probe, opt = {}) {
-  const installDir = opt.installDir || probe?.disk?.target || path.join(os.homedir(), '.dsh-seethrough')
+  const installDir = opt.installDir || probe?.disk?.target || path.join(os.homedir(), '.blockbench-seethrough')
   const steps = [
     {
       id: 'check',

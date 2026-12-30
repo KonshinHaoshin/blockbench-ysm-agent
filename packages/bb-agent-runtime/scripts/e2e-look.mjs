@@ -15,8 +15,8 @@ import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { randomBytes } from 'node:crypto'
-import { createWsServer } from '../../dsh-blockbench-agent/lib/ws-server.js'
-import { imageTokens } from '../../dsh-blockbench-agent/lib/viewsheet.js'
+import { createWsServer } from '../../blockbench-mcp/lib/ws-server.js'
+import { imageTokens } from '../../blockbench-mcp/lib/viewsheet.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..')

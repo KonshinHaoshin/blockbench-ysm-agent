@@ -1,17 +1,13 @@
-// dsh Blockbench Agent · Host 插件（工程实现 v0.1）
+// Blockbench YSM Agent · Core Engine（无宿主依赖，供 MCP Server 与脚本直接调用）
 // 职责：
-//   1) 启动/监管 Blockbench Agent Runtime（BAE），暴露本地 WebSocket JSON-RPC BridgeServer
-//   2) 注册 bb_* 语义工具（建模/贴图/渲染/校验/保存）
-//   3) 注册 /show /hide /bb-status 人类命令
-//   4) 把渲染 PNG 通过 ctx.attachments 变成多模态图片块返回给模型
+//   1) 启动/监管 Blockbench Agent Runtime（BAE），暴露本地 WebSocket / HTTP+SSE JSON-RPC BridgeServer
+//   2) 提供 44 个 bb_* 语义工具（建模/贴图/渲染/参考图/分层/动画/校验/保存/GUI）
+//   3) 把渲染 PNG 转成标准多模态 image content block（{ type: 'image', data, mimeType }）
 //
-// 依赖：@deepseek-ai/dsh-tools（dsh 安装内解析）、node 内建模块、./lib/ws-server.js（零依赖）
-// 安装：plugin_manager.install_bundle(target = 本目录)；本地 link 安装需要重启 harness 载入新 JS。
+// 零第三方 npm 依赖：仅使用 Node.js >= 20 内建模块与 ./lib/*
 
-import { defineTool } from '@deepseek-ai/dsh-tools'
 import { createWsServer } from './lib/ws-server.js'
 import { imageTokens } from './lib/viewsheet.js'
-import { offloadSessionImages, countLiveImages } from './lib/imageprune.js'
 import { searchRefs, sortCandidates, SOURCES as REF_SOURCES } from './lib/refsearch.js'
 import { canonLookup } from './lib/refcanon.js'
 import { collectRefs } from './lib/refcollect.js'
@@ -40,10 +36,8 @@ import { createRequire } from 'node:module'
 
 const nodeRequire = createRequire(import.meta.url)
 let nativeImage = null
-// DSH Desktop 的 Host 进程运行在 app.asar 内，`require('electron')` 在 ASAR 里
-// 通常解析不到（实测 MODULE_NOT_FOUND，见 bb_diagnostics.image.nativeImage=false）。
-// 缺了它只是"不能降采样"，图片会按原尺寸上传（最多 4096px / 8MB），不致命；
-// 这里多试几个真实存在的解析根，能拿到就拿到。
+// 若宿主进程恰好在 Electron 环境内，可复用 nativeImage 做缩略图降采样；
+// 纯 Node.js（标准 MCP stdio 模式）下跳过，图片按原尺寸或 render.sheet 目标尺寸直接返回。
 for (const spec of ['electron', '../../node_modules/electron']) {
   if (nativeImage) break
   try {
@@ -51,18 +45,9 @@ for (const spec of ['electron', '../../node_modules/electron']) {
     if (electron?.nativeImage) nativeImage = electron.nativeImage
   } catch { /* try next */ }
 }
-if (!nativeImage && process.resourcesPath) {
-  try {
-    const electron = nodeRequire(path.join(process.resourcesPath, 'app.asar', 'node_modules', 'electron'))
-    if (electron?.nativeImage) nativeImage = electron.nativeImage
-  } catch { /* plain Node (tests) or fused build */ }
-}
 
-export const name = 'blockbench-agent'
-export const inject = ['tools', 'commands']
-
-// 插件版本单一来源：避免包版本与 /bb-agent/status、system.hello 里写死的字符串漂移。
-const PLUGIN_VERSION = (() => {
+// 包版本单一来源：避免 package.json 与 system.hello / bb_diagnostics 漂移。
+export const PLUGIN_VERSION = (() => {
   try { return JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version }
   catch { return '0.0.0' }
 })()
@@ -108,20 +93,21 @@ const SHEET_CELL_SCHEMA = {
   additionalProperties: true,
 }
 
-const DEFAULTS = {
-  // 可移植默认值：不写死机器路径。真实项目请用 cordis/profile 配置覆盖为 <仓库>/models。
-  workspaceRoot: path.join(os.homedir(), '.dsh-blockbench-agent', 'workspace'),
+export const DEFAULTS = {
+  // 可移植默认值：不写死机器路径。通过 CLI 参数或环境变量 BB_WORKSPACE_ROOT 覆盖。
+  workspaceRoot: path.join(os.homedir(), '.blockbench-agent', 'workspace'),
   project: 'default',
   executable: '',            // BAE 的 electron.exe
   appPath: '',               // BAE 应用目录（含 index.html / agent/）
   pluginPath: '',            // 默认 <appPath>/agent/bb-agent-bridge.js
-  autoStart: true,
+  // 'lazy': 首次调用需要 Blockbench 的工具时自动启动；true: 创建引擎时立即启动；false: 等待外部 BAE 连接
+  autoStart: 'lazy',
   connectTimeoutMs: 30000,
   defaultTimeoutMs: 120000,
   maxImagesPerCall: 4,
   imageMaxBytes: 8 * 1024 * 1024,
   imageMaxDimension: 512,
-  exposeGuiTools: false,
+  exposeGuiTools: true,
   bridgeTransport: 'auto',
 
   // ---- 视口实时反馈（docs/07）----
@@ -135,12 +121,6 @@ const DEFAULTS = {
   autoLookBackground: '#1b1b1b',
   /** 单会话累计附图上限；超过后自动关闭 autoLook 并在状态里提示。 */
   sessionImageBudget: 40,
-  /** 图史压缩：最多保留多少张"活图"（L1 触发阈值）。 */
-  maxLiveImages: 6,
-  /** 图史压缩：永远保留的最新图片数。 */
-  keepImages: 2,
-  /** 图史压缩：单次最多改写多少条 tool result（控制前缀缓存失效范围）。 */
-  offloadMaxNodes: 4,
 
   // ---- 参考图收集（docs/11，零安装）----
   /** 参考图落盘子目录（位于 workspace 下）。 */
@@ -165,9 +145,9 @@ const DEFAULTS = {
   comfyUrl: 'http://127.0.0.1:8188',
   /** See-through / ComfyUI 计划安装目录。 */
   segInstallDir: '',
-  /** T1：Python 解释器（空 = 自动探测，优先 DSH 自带）。 */
+  /** T1：Python 解释器（空 = 自动探测系统 Python）。 */
   pythonExe: '',
-  /** T1：SAM2 模型缓存目录（空 = ~/.dsh-blockbench-agent/sam2）。 */
+  /** T1：SAM2 模型缓存目录（空 = ~/.blockbench-agent/sam2）。 */
   segModelDir: '',
   /** T2：ComfyUI 输出目录（空 = 从 segInstallDir 推导）。 */
   comfyOutputDir: '',
@@ -197,16 +177,23 @@ const DEFAULTS = {
   nanoBananaTimeoutMs: 180000,
 }
 
-function log(...args) { console.log('[blockbench-agent]', ...args) }
+// 写到 stderr，避免在 MCP stdio 模式下污染 stdout JSON-RPC 流。
+function log(...args) { console.error('[blockbench-agent]', ...args) }
 
 function textBlocks(value) {
   return [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }]
 }
 
+/** 将内部图片附件转为标准 MCP ImageContent 块。 */
+function toImageBlock(att) {
+  if (!att || !att.data) return null
+  return { type: 'image', data: att.data, mimeType: att.mimeType || 'image/png' }
+}
+
 /**
  * 通用输出渲染：文本 + （若存在）自动附图块。
  * 写操作工具经 withAutoLook 包装后，结果里带 `__autoLookBlocks`；
- * 这里把它转成真正的 image block 附在文本之后（docs/07 眼睛 A）。
+ * 这里把它转成标准 MCP content block 列表（text + image）。
  */
 function renderWithAutoLook(value) {
   if (!value || typeof value !== 'object' || !Array.isArray(value.__autoLookBlocks)) {
@@ -216,25 +203,19 @@ function renderWithAutoLook(value) {
   return [...textBlocks(rest), ...__autoLookBlocks]
 }
 
-export function apply(ctx, config = {}) {
-  // 空字符串必须当"未配置"处理：`{ ...DEFAULTS, ...config }` 里 '' 会**覆盖**默认值，
-  // 于是 path.resolve('', project) 会落在 process.cwd()（Host 进程的 cwd，实测是
-  // profile 目录）下，而不是 DEFAULT 的 ~/.dsh-blockbench-agent/workspace。
-  // 这一步把空串/null 折回各自默认值，之后再校验类型。
+export function createBlockbenchAgent(config = {}) {
+  // 空字符串必须当"未配置"处理，折回各自默认值。
   const cfg = { ...DEFAULTS }
   for (const [key, value] of Object.entries(config ?? {})) {
     if (value === '' || value === null || value === undefined) continue
     cfg[key] = value
   }
-  // workspaceRoot 若给了相对路径，按"当前会话工作目录 > process.cwd()"解析：
-  // 用户写 './models' 时希望是仓库根的 models，而不是 Host 安装目录。
   const baseDir = cfg.workspaceRoot
   const workspace = path.isAbsolute(baseDir)
     ? path.resolve(baseDir, cfg.project || 'default')
     : path.resolve(process.cwd(), baseDir, cfg.project || 'default')
   const runtimeTag = `${process.pid}-${randomBytes(3).toString('hex')}`
   const userDataDir = path.join(workspace, '.bb', `userdata-${runtimeTag}`)
-  const attachments = ctx.get?.('attachments')
 
   // 运行时目录：插件在会话中会持续写入，缺失会导致写日志/落盘失败。
   // 每次 apply 都重建（recursive 幂等），避免被外部清理后崩溃。
@@ -501,7 +482,9 @@ export function apply(ctx, config = {}) {
     return null
   }
 
-  if (cfg.autoStart && (!cfg.executable || !cfg.appPath)) {
+  const autoStartEnabled = cfg.autoStart === true || cfg.autoStart === 'lazy'
+
+  if (autoStartEnabled && (!cfg.executable || !cfg.appPath)) {
     const found = detectBae()
     if (found) {
       cfg.executable = cfg.executable || found.executable
@@ -513,34 +496,39 @@ export function apply(ctx, config = {}) {
       state.lastError = {
         code: 'BAE_NOT_CONFIGURED',
         message: 'executable/appPath 为空，且未在仓库根探测到 dist/bb-agent-app + vendor/blockbench',
-        hint: '在 profile 的 cordis.patch.yml 里给 blockbench-agent 行写 executable/appPath/workspaceRoot；或设 BB_AGENT_REPO_ROOT；或用 --rpc-url/--token 从外部启动 BAE',
+        hint: '通过 --executable/--app-path 或环境变量 BB_EXECUTABLE/BB_APP_PATH/BB_AGENT_REPO_ROOT 配置，或先运行 node packages/bb-agent-runtime/scripts/assemble.mjs',
         searched: { cwd: process.cwd(), env: 'BB_AGENT_REPO_ROOT' },
       }
       log('BAE not configured and not auto-detectable; waiting for an external BAE to connect')
     }
   }
 
-  if (cfg.autoStart) {
+  if (cfg.autoStart === true) {
     startRuntime().catch((error) => {
       log('startRuntime failed:', error?.message)
       state.lastError = { code: 'RUNTIME_START_FAILED', message: error?.message }
       state.readyReject?.(error)
     })
+  } else if (cfg.autoStart === 'lazy') {
+    log('autoStart=lazy; BAE will start on first Blockbench tool call')
   } else {
-    log('autoStart=false; tools will report runtime not connected until /bb-start or external connect')
+    log('autoStart=false; waiting for external BAE connect or explicit startRuntime()')
   }
 
   async function ensureConnected(timeoutMs = 3000) {
     if (state.connected) return
-    if (cfg.autoStart && cfg.executable && cfg.appPath && !state.starting) {
-      startRuntime().catch((error) => { log('ensureConnected start failed:', error?.message); scheduleRestart() })
+    if (autoStartEnabled && cfg.executable && cfg.appPath) {
+      if (!state.starting) {
+        startRuntime().catch((error) => { log('ensureConnected start failed:', error?.message); scheduleRestart() })
+      }
+      timeoutMs = Math.max(timeoutMs, cfg.connectTimeoutMs)
     }
     try {
       await waitUntil(() => state.connected, timeoutMs)
     } catch {
       throw Object.assign(new Error('Blockbench runtime not connected'), {
         code: 'PROJECT_NOT_OPEN',
-        hint: 'configure executable/appPath with autoStart=true, or start BAE externally with --rpc-url/--token',
+        hint: 'configure BB_EXECUTABLE/BB_APP_PATH (or run assemble.mjs) with autoStart enabled, or start BAE externally with --rpc-url/--token',
       })
     }
   }
@@ -606,8 +594,22 @@ export function apply(ctx, config = {}) {
     return result
   }
 
+  function makeInlineImage(dataOrBase64, name, mimeType = 'image/png') {
+    if (!dataOrBase64) return null
+    const buf = Buffer.isBuffer(dataOrBase64) ? dataOrBase64 : Buffer.from(dataOrBase64, 'base64')
+    if (buf.length > cfg.imageMaxBytes) {
+      log(`inline attachment skipped: ${buf.length}B > ${cfg.imageMaxBytes}B`)
+      return null
+    }
+    return {
+      data: Buffer.isBuffer(dataOrBase64) ? dataOrBase64.toString('base64') : dataOrBase64,
+      mimeType,
+      bytes: buf.length,
+      name,
+    }
+  }
+
   async function saveImageAttachment(img) {
-    if (!attachments) return img
     try {
       const filePath = img.attachment_workspace_path ?? img.workspace_path ?? path.join(workspace, img.path ?? '')
       if (!filePath || !fs.existsSync(filePath)) return img
@@ -628,8 +630,8 @@ export function apply(ctx, config = {}) {
           }
         } catch (error) { log('nativeImage resize failed:', error?.message) }
       }
-      const attachment = await attachments.saveImage({ data, mediaType: 'image/png', name: `${img.view ?? img.texture ?? 'image'}.png` })
-      return { ...img, attachment }
+      const attachment = makeInlineImage(data, `${img.view ?? img.texture ?? 'image'}.png`, 'image/png')
+      return attachment ? { ...img, attachment } : img
     } catch (error) {
       log('attachment failed:', error?.message)
       return img
@@ -638,22 +640,16 @@ export function apply(ctx, config = {}) {
 
   // ------------------------------------------------------------ 视口实时反馈辅助（docs/07）
 
-  /** 会话级图片计数（用于 sessionImageBudget 与 /bb-status）。 */
-  const lookStats = { images: 0, autolook: 0, offloaded: 0, lastError: null, disabledByBudget: false }
+  /** 会话级图片计数（用于 sessionImageBudget 与诊断）。 */
+  const lookStats = { images: 0, autolook: 0, lastError: null, disabledByBudget: false }
 
   /**
-   * 把 renderer 返回的 inline base64 直接存成附件（不落盘）。
+   * 把 renderer 返回的 inline base64 封装成标准图片对象（不依赖外部附件服务）。
    * 失败返回 null —— 视觉反馈永远不能影响主流程（docs/07 D9）。
    */
   async function saveInlineAttachment(base64, name) {
-    if (!attachments || !base64) return null
     try {
-      const data = Buffer.from(base64, 'base64')
-      if (data.length > cfg.imageMaxBytes) {
-        log(`inline attachment skipped: ${data.length}B > ${cfg.imageMaxBytes}B`)
-        return null
-      }
-      return await attachments.saveImage({ data, mediaType: 'image/png', name })
+      return makeInlineImage(base64, name, 'image/png')
     } catch (error) {
       log('inline attachment failed:', error?.message)
       return null
@@ -718,66 +714,14 @@ export function apply(ctx, config = {}) {
     return { ok: true, attachment, meta, result }
   }
 
-  /** 触发一次图史压缩（L1）。失败只记日志，永不抛出（docs/07 R2）。 */
-  function maybeOffloadImages(reason) {
-    try {
-      const session = currentSession()
-      if (!session) return null
-      const before = countLiveImages(session)
-      if (before.images <= cfg.maxLiveImages) return null
-      const r = offloadSessionImages({
-        session,
-        tokenMeter: ctx.get?.('tokenMeter') ?? null,
-        keepImages: cfg.keepImages,
-        maxNodes: cfg.offloadMaxNodes,
-        protectSeqs: currentStepSeqs(),
-      })
-      if (r.imagesRemoved > 0) {
-        lookStats.offloaded += r.imagesRemoved
-        log(`[图史压缩/${reason}] 剥离 ${r.imagesRemoved} 张图，改写 ${r.nodesRewritten} 条 tool result`)
-      }
-      return r
-    } catch (error) {
-      lookStats.lastError = error?.message ?? String(error)
-      log('image offload failed:', lookStats.lastError)
-      return null
-    }
-  }
-
-  /** 当前 agent 的 Session（拿不到返回 null，纯 Node 测试环境就是 null）。 */
-  function currentSession() {
-    try {
-      const agent = ctx.get?.('agents')?.currentInitiator?.()
-      if (!agent) return null
-      const sessions = ctx.get?.('sessions')
-      if (!sessions?.get) return null
-      return sessions.get(agent.id) ?? null
-    } catch { return null }
-  }
-
-  /** 当前 step 产生的 surface 节点（这些图永不被剥离）。 */
-  function currentStepSeqs() {
-    const seqs = new Set()
-    try {
-      const session = currentSession()
-      if (!session) return seqs
-      const n = session.surface?.nodes ?? []
-      // 取尾部 20 个节点作为"当前窗口"保守保护区
-      for (const s of n.slice(-20)) seqs.add(s)
-    } catch { /* ignore */ }
-    return seqs
-  }
-
   // ------------------------------------------------------------ tool registry
-  const registered = []
   const registeredTools = new Map()
   const tool = (definition) => {
     // 写操作工具统一套一层"编辑即看"（docs/07 眼睛 A）
     const def = AUTO_LOOK_TOOLS.has(definition.name) && definition.execute
       ? withAutoLook(definition)
       : definition
-    try { registeredTools.set(def.name, def) } catch { /* ignore */ }
-    registered.push(ctx.tools.register(defineTool(def)))
+    registeredTools.set(def.name, def)
   }
 
   // ---- 编辑即看（docs/07 眼睛 A）--------------------------------------------
@@ -852,14 +796,12 @@ export function apply(ctx, config = {}) {
       autoLookSteps.set(stepKey, { at: Date.now(), count: (prev?.count ?? 0) + 1 })
       lookStats.autolook += 1
 
-      // 预算：附图后立即检查是否需要压缩历史图
-      maybeOffloadImages('autolook')
-
       if (lookStats.images >= cfg.sessionImageBudget) {
         lookStats.disabledByBudget = true
         log(`autoLook disabled: session image budget ${cfg.sessionImageBudget} reached`)
       }
 
+      const imgBlock = toImageBlock(r.attachment)
       const blocks = [
         {
           type: 'text',
@@ -867,7 +809,7 @@ export function apply(ctx, config = {}) {
             + (merged ? `（本步第 ${(prev?.count ?? 0) + 1} 次写操作，已合并）` : '')
             + `· ${Date.now() - t0}ms`,
         },
-        { type: 'image', attachment: r.attachment },
+        ...(imgBlock ? [imgBlock] : []),
       ]
       return { blocks, meta: r.meta }
     } catch (error) {
@@ -1086,10 +1028,12 @@ export function apply(ctx, config = {}) {
     schema: { type: 'object', additionalProperties: true },
     render: (_a, v) => {
       if (!v || v.ok === false) return textBlocks(v ?? 'look failed')
-      const { attachment, ...rest } = v
-      const { result, ...clean } = rest
+      const { attachment, layer_sheet, result, ...clean } = v
       const blocks = textBlocks(clean)
-      if (attachment) blocks.push({ type: 'image', attachment })
+      const imgBlock = toImageBlock(attachment)
+      if (imgBlock) blocks.push(imgBlock)
+      const layerBlock = toImageBlock(layer_sheet)
+      if (layerBlock) blocks.push(layerBlock)
       return blocks
     },
   }
@@ -1280,7 +1224,10 @@ export function apply(ctx, config = {}) {
           images: (value.images ?? []).map((i) => ({ view: i.view, path: i.path, bytes: i.bytes, changed: i.changed, alpha_ratio: i.alpha_ratio })),
         }
         const blocks = textBlocks(summary)
-        for (const img of value.images ?? []) if (img.attachment) blocks.push({ type: 'image', attachment: img.attachment })
+        for (const img of value.images ?? []) {
+          const imgBlock = toImageBlock(img.attachment)
+          if (imgBlock) blocks.push(imgBlock)
+        }
         return blocks
       },
     },
@@ -1303,7 +1250,7 @@ export function apply(ctx, config = {}) {
             return errorResult(error)
           }
         }
-        if (!attachments || args.attach_images === false) return result
+        if (args.attach_images === false) return result
         const images = []
         for (const img of (result.images ?? []).slice(0, cfg.maxImagesPerCall)) {
           images.push(await saveImageAttachment(img))
@@ -1326,9 +1273,10 @@ export function apply(ctx, config = {}) {
     output: {
       schema: { type: 'object', additionalProperties: true },
       render: (_a, v) => {
-        if (!v?.attachment) return textBlocks(v)
+        const imgBlock = toImageBlock(v?.attachment)
+        if (!imgBlock) return textBlocks(v)
         const { attachment, ...rest } = v
-        return [...textBlocks(rest), { type: 'image', attachment }]
+        return [...textBlocks(rest), imgBlock]
       },
     },
     async execute(args, exec) {
@@ -1846,7 +1794,7 @@ let lastRefCanon = null
       + '同时检查 NVIDIA 显卡与显存、目标盘剩余空间、ComfyUI 是否已装可达、是否旧架构（Pascal 不支持 NF4）。'
       + '只探测不安装；非 N 卡会明确说不支持，不会假装可用。',
     parameters: {
-      install_dir: { type: 'string', description: '计划安装目录（用于磁盘检查），默认 ~/.dsh-seethrough' },
+      install_dir: { type: 'string', description: '计划安装目录（用于磁盘检查），默认 ~/.blockbench-seethrough' },
       comfy_url: { type: 'string', description: 'ComfyUI 地址，默认取配置 comfyUrl' },
     },
     output: { schema: { type: 'object', additionalProperties: true }, render: (_a, v) => textBlocks(v) },
@@ -1862,7 +1810,7 @@ let lastRefCanon = null
         const plan = planInstall(probe, { installDir: args.install_dir || cfg.segInstallDir || undefined })
 
         // T1 就绪度：Python + onnxruntime + 模型缓存
-        const modelDir = cfg.segModelDir || path.join(os.homedir(), '.dsh-blockbench-agent', 'sam2')
+        const modelDir = cfg.segModelDir || path.join(os.homedir(), '.blockbench-agent', 'sam2')
         const py = await findPython(cfg.pythonExe)
         const models = await modelsReady(modelDir)
         probe.tiers.t1.ready = py.ok && models.ok
@@ -2103,7 +2051,7 @@ let lastRefCanon = null
           return { ok: false, code: 'NOT_FOUND', message: `图片不存在: ${rel}`, hint: '先 bb_ref_collect 拿到参考图，或传 workspace 内已有图片路径' }
         }
 
-        const modelDir = cfg.segModelDir || path.join(os.homedir(), '.dsh-blockbench-agent', 'sam2')
+        const modelDir = cfg.segModelDir || path.join(os.homedir(), '.blockbench-agent', 'sam2')
         const steps = []
 
         // 1) Python
@@ -2193,12 +2141,12 @@ let lastRefCanon = null
       + '装完会返回启动命令与 comfyUrl，需要把 comfyUrl 写进插件配置再用。',
     parameters: {
       confirm: { type: 'boolean', description: 'true 才真正执行安装，默认 false 只看计划' },
-      install_dir: { type: 'string', description: '安装目录，默认取配置 segInstallDir 或 ~/.dsh-seethrough' },
+      install_dir: { type: 'string', description: '安装目录，默认取配置 segInstallDir 或 ~/.blockbench-seethrough' },
     },
     output: { schema: { type: 'object', additionalProperties: true }, render: (_a, v) => textBlocks(v) },
     async execute(args, exec) {
       try {
-        const installDir = args.install_dir || cfg.segInstallDir || path.join(os.homedir(), '.dsh-seethrough')
+        const installDir = args.install_dir || cfg.segInstallDir || path.join(os.homedir(), '.blockbench-seethrough')
         const state = await inspectInstall(installDir)
 
         if (!args.confirm) {
@@ -2322,7 +2270,7 @@ let lastRefCanon = null
         // See-through 的 SavePSD 把「各层 PNG + layers.json」写到 ComfyUI 的 output 目录，
         // 且 STRING 输出不会进 /history，所以按唯一前缀去磁盘找。
         const comfyOut = cfg.comfyOutputDir
-          || path.join(cfg.segInstallDir || path.join(os.homedir(), '.dsh-seethrough'),
+          || path.join(cfg.segInstallDir || path.join(os.homedir(), '.blockbench-seethrough'),
             'ComfyUI_windows_portable', 'ComfyUI', 'output')
         let layers = []
         let layerDir = null
@@ -2548,13 +2496,13 @@ let lastRefCanon = null
           for (const b of value.__autoLookBlocks) if (b?.type === 'image') imageBlocks.push(b)
         }
         // 2) 普通 attachment（bb_look / bb_render_texture / bb_orbit / bb_anim_check）
-        if (value.attachment?.attachmentId) {
-          imageBlocks.push({ type: 'image', attachment: value.attachment })
-        }
+        const directImg = toImageBlock(value.attachment)
+        if (directImg) imageBlocks.push(directImg)
         // 3) bb_render_views 的 images[]
         if (Array.isArray(value.images)) {
           for (const img of value.images) {
-            if (img?.attachment?.attachmentId) imageBlocks.push({ type: 'image', attachment: img.attachment })
+            const subImg = toImageBlock(img?.attachment)
+            if (subImg) imageBlocks.push(subImg)
           }
         }
       }
@@ -2624,11 +2572,11 @@ let lastRefCanon = null
       let remote = null
       try { if (state.connected) remote = await call('session.status', {}, 5000) } catch (error) { remote = errorResult(error) }
       return {
-        ok: true, dsh: { pid: process.pid, platform: process.platform, node: process.version },
+        ok: true, host: { pid: process.pid, platform: process.platform, node: process.version },
         pluginVersion: PLUGIN_VERSION,
         // 配置诊断：把"到底是没配置、还是配置了起不来"区分开。
         config: {
-          workspaceRoot: cfg.workspaceRoot || '(未设置 → 默认 ~/.dsh-blockbench-agent/workspace)',
+          workspaceRoot: cfg.workspaceRoot || '(未设置 → 默认 ~/.blockbench-agent/workspace)',
           workspace,
           project: cfg.project,
           autoStart: cfg.autoStart,
@@ -2636,6 +2584,14 @@ let lastRefCanon = null
           appPath: cfg.appPath || '(未设置，且未自动探测到)',
           pluginPath: cfg.pluginPath || '(由 appPath 推导)',
           baeAutoDetected: !!state.baeAutoDetected,
+        },
+        look: {
+          autoLook: cfg.autoLook,
+          disabledByBudget: lookStats.disabledByBudget,
+          imagesThisSession: lookStats.images,
+          budget: cfg.sessionImageBudget,
+          autolookRenders: lookStats.autolook,
+          lastError: lookStats.lastError,
         },
         image: { nativeImage: !!nativeImage, maxDimension: cfg.imageMaxDimension, maxBytes: cfg.imageMaxBytes },
         transport: cfg.bridgeTransport || 'auto', safeMode: state.safeMode,
@@ -2650,154 +2606,98 @@ let lastRefCanon = null
     },
   })
 
-  // 可选 GUI 工具：默认不暴露给模型，由 `/show` `/hide` 命令负责
-  if (cfg.exposeGuiTools) {
+  // GUI 窗口控制工具：默认在 MCP 模式下暴露，替代原 /show /hide 命令
+  if (cfg.exposeGuiTools !== false) {
     tool({
       name: 'bb_show_gui',
-      description: '显示后台 Blockbench 窗口，把控制权交给用户；期间写操作会被冻结。',
+      description: '显示后台 Blockbench 窗口，把控制权交给用户检查/手动修改；期间 Agent 写操作会被冻结，完成后调用 bb_hide_gui 归还控制权。',
       parameters: { mode: { type: 'string', description: 'inspect | edit' } },
       output: { schema: { type: 'object', additionalProperties: true }, render: (_a, v) => renderWithAutoLook(v) },
-      async execute(args) { try { return await call('gui.show', args, 10000) } catch (error) { return errorResult(error) } },
+      async execute(args) {
+        try {
+          const result = await call('gui.show', args, 10000)
+          state.guiVisible = true
+          return result
+        } catch (error) { return errorResult(error) }
+      },
     })
     tool({
       name: 'bb_hide_gui',
-      description: '隐藏 Blockbench 窗口并同步用户改动。',
-      parameters: {},
+      description: '隐藏 Blockbench 窗口并同步用户手动改动，归还控制权给 Agent。',
+      parameters: { resync: { type: 'boolean', description: '是否同步用户改动，默认 true' } },
       output: { schema: { type: 'object', additionalProperties: true }, render: (_a, v) => renderWithAutoLook(v) },
-      async execute() { try { return await call('gui.hide', {}, 15000) } catch (error) { return errorResult(error) } },
-    })
-  }
-
-  // ------------------------------------------------------------ skill registration
-  try {
-    const skills = ctx.get?.('skills')
-    if (skills) {
-      const content = fs.readFileSync(new URL('./skills/blockbench-ysm-artist.md', import.meta.url), 'utf8')
-      registered.push(skills.register({
-        name: 'blockbench-ysm-artist',
-        description: '用 bb_* 工具在后台 Blockbench 中完成 YSM 皮肤/模型的造型、贴图、动画、渲染自检与导出；需要无头可视化闭环时使用。',
-        whenToUse: '当用户要求制作/修改 YSM 模型或皮肤、给 Blockbench 模型加方块/改 UV/涂贴图/做动画，或需要通过无头渲染检查模型效果时。',
-        source: 'runtime',
-        invocation: { modelInvocable: true, userInvocable: true },
-        content,
-      }))
-      log('registered skill blockbench-ysm-artist')
-    }
-  } catch (error) { log('skill registration skipped:', error?.message) }
-
-  // ------------------------------------------------------------ commands
-  function command(name, description, handler) {
-    registered.push(ctx.commands.register({ name, description, handler }))
-  }
-
-  command('show', '显示后台 Blockbench 窗口，交给你检查/手动修改', async () => {
-    try {
-      const result = await call('gui.show', { mode: 'inspect' }, 10000)
-      state.guiVisible = true
-      return { kind: 'success', text: `Blockbench 已显示（revision ${result.revision}）。编辑完成后输入 /hide 返回。` }
-    } catch (error) { return { kind: 'error', text: `显示失败：${error?.message ?? error}` } }
-  })
-  command('hide', '隐藏 Blockbench 窗口，把控制权还给 Agent', async () => {
-    try {
-      const result = await call('gui.hide', { resync: true }, 15000)
-      state.guiVisible = false
-      const edits = result.user_edits?.length ? `；检测到用户改动 ${JSON.stringify(result.user_edits)}` : ''
-      return { kind: 'success', text: `Blockbench 已隐藏（revision ${result.revision}）${edits}。` }
-    } catch (error) { return { kind: 'error', text: `隐藏失败：${error?.message ?? error}` } }
-  })
-  command('bb-status', '查看 Blockbench Agent 连接与运行状态', async () => {
-    try {
-      const look = {
-        autoLook: cfg.autoLook,
-        disabledByBudget: lookStats.disabledByBudget,
-        imagesThisSession: lookStats.images,
-        budget: cfg.sessionImageBudget,
-        autolookRenders: lookStats.autolook,
-        offloadedImages: lookStats.offloaded,
-        lastError: lookStats.lastError,
-      }
-      if (!state.connected) {
-        return { kind: 'success', text: `未连接。rpc=${state.rpcUrl || '(not started)'} lastError=${JSON.stringify(state.lastError)}\n看图：${JSON.stringify(look)}` }
-      }
-      const result = await call('session.status', {}, 5000)
-      return { kind: 'success', text: `${JSON.stringify(result)}\n看图：${JSON.stringify(look)}` }
-    } catch (error) { return { kind: 'error', text: `查询失败：${error?.message ?? error}` } }
-  })
-  command('bb-start', '启动/重启 Blockbench Agent Runtime', async () => {
-    if (state.connected) return { kind: 'success', text: 'Blockbench 已连接。' }
-    try { await startRuntime(); return { kind: 'success', text: 'Blockbench 已启动并连接。' } }
-    catch (error) { return { kind: 'error', text: `启动失败：${error?.message ?? error}` } }
-  })
-  command('bb-help', '列出 Blockbench Agent 工具与快捷命令', async () => ({
-    kind: 'success',
-    text: [
-      'Blockbench Agent 工具：',
-      '- bb_session_start / bb_project_close / bb_session_status',
-      '- bb_scene / bb_get_element / bb_apply_model_patch',
-      '- bb_texture_create / bb_texture_patch / bb_texture_read / bb_texture_export_png / bb_texture_import_png',
-      '- bb_animation_list / bb_animation_create / bb_animation_patch / bb_animation_delete',
-      '- bb_look / bb_camera / bb_orbit / bb_anim_check（新：看模型的四只眼睛）',
-      '- bb_render_views / bb_render_texture',
-      '- bb_validate / bb_checkpoint / bb_revisions / bb_restore',
-      '- bb_save_project / bb_export_ysm / bb_batch / bb_diagnostics',
-      '命令：/show 显示窗口，/hide 隐藏并同步，/bb-status 状态，/bb-start 启动运行时。',
-    ].join('\n'),
-  }))
-
-  // ------------------------------------------------------------ Web UI status endpoint
-  // Client 插件（client.js）通过同源 GET /bb-agent/status 读取实时状态，避免额外 IPC。
-  //
-  // 0.2.2-rc.2 起 `webServer.register` 的 `auth` **默认 required**，而没写 auth 的路由
-  // 在 webServer.authorize 里会因为取不到 Peer 而返回 503/401（upgrade-guide
-  // v0.2.2-rc.2/connection-page-peer）。本路由只暴露"连接状态 + workspace 路径 + pid"，
-  // 没有任何密钥（RPC token 不在 payload 里），所以显式声明 anonymous。
-  ctx.effect(() => {
-    const webServer = ctx.get?.('webServer')
-    if (!webServer?.register) return undefined
-    return webServer.register({
-      kind: 'exact',
-      path: '/bb-agent/status',
-      auth: 'anonymous',
-      handler: async (req, res) => {
-        let remote = null
+      async execute(args) {
         try {
-          if (state.connected) remote = await call('session.status', {}, 2000)
-        } catch { /* runtime busy */ }
-        const payload = {
-          ok: true,
-          version: PLUGIN_VERSION,
-          connected: !!state.connected,
-          state: remote?.state ?? (state.connected ? 'idle' : 'offline'),
-          revision: remote?.revision ?? state.revision,
-          gui_visible: remote?.gui_visible ?? state.guiVisible,
-          budgets: remote?.budgets ?? null,
-          loop: remote?.loop ?? null,
-          last_render: remote?.last_render ?? null,
-          review: remote?.last_render?.review ?? null,
-          runtime: {
-            child_pid: state.child?.pid ?? null,
-            workspace: state.workspace,
-            safe_mode: state.safeMode,
-            last_error: state.lastError,
-          },
-          updated_at: new Date().toISOString(),
-        }
-        try {
-          res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
-          res.end(JSON.stringify(payload))
-        } catch { /* client closed */ }
+          const result = await call('gui.hide', { resync: args?.resync ?? true }, 15000)
+          state.guiVisible = false
+          return result
+        } catch (error) { return errorResult(error) }
       },
     })
-  })
+  }
 
-  // ------------------------------------------------------------ cleanup
-  ctx.effect(() => () => {
+  // ------------------------------------------------------------ 统一调用与生命周期 API
+  async function invokeTool(toolName, args = {}, opts = {}) {
+    const def = registeredTools.get(toolName)
+    if (!def) {
+      const err = { ok: false, code: 'METHOD_NOT_FOUND', message: `unknown tool: ${toolName}` }
+      return { value: err, content: textBlocks(err), isError: true }
+    }
+    const value = await def.execute(args ?? {}, opts)
+    const content = def.output?.render ? def.output.render(args ?? {}, value) : textBlocks(value)
+    const isError = Boolean(value && typeof value === 'object' && value.ok === false)
+    return { value, content, isError }
+  }
+
+  async function getStatus() {
+    let remote = null
+    try {
+      if (state.connected) remote = await call('session.status', {}, 2000)
+    } catch { /* runtime busy */ }
+    return {
+      ok: true,
+      version: PLUGIN_VERSION,
+      connected: !!state.connected,
+      state: remote?.state ?? (state.connected ? 'idle' : 'offline'),
+      revision: remote?.revision ?? state.revision,
+      gui_visible: remote?.gui_visible ?? state.guiVisible,
+      budgets: remote?.budgets ?? null,
+      loop: remote?.loop ?? null,
+      last_render: remote?.last_render ?? null,
+      review: remote?.last_render?.review ?? null,
+      look: { ...lookStats, autoLook: cfg.autoLook, budget: cfg.sessionImageBudget },
+      runtime: {
+        child_pid: state.child?.pid ?? null,
+        workspace: state.workspace,
+        safe_mode: state.safeMode,
+        last_error: state.lastError,
+      },
+      updated_at: new Date().toISOString(),
+    }
+  }
+
+  async function dispose() {
+    if (state.disposed) return
     log('disposing blockbench-agent')
     state.disposed = true
     if (state.reconnectTimer) { clearTimeout(state.reconnectTimer); state.reconnectTimer = null }
     killTree(state.child?.pid)
     state.child = null
-    void server.close()
-    for (const dispose of registered) { try { dispose?.() } catch { /* ignore */ } }
-  })
+    await server.close().catch(() => {})
+  }
+
+  return {
+    version: PLUGIN_VERSION,
+    workspace,
+    config: cfg,
+    state,
+    tools: [...registeredTools.values()],
+    toolsMap: registeredTools,
+    getTool: (toolName) => registeredTools.get(toolName),
+    callTool: invokeTool,
+    startRuntime,
+    ensureConnected,
+    getStatus,
+    dispose,
+  }
 }

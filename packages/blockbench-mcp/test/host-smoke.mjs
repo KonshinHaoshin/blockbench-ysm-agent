@@ -1,11 +1,11 @@
-// dsh Host 插件集成冒烟测试（不安装到 profile）
-// 做法：把插件复制到 workspace/_hosttest 并用 stub 的 @deepseek-ai/dsh-tools 加载，
-//       用 mock ctx 调用 apply()，然后通过工具定义直接驱动真实 BAE（spawn Electron）。
-// 覆盖：spawn/连接、session_start、scene、model patch、texture create/patch、render+图片附件、checkpoint、save、命令。
+// Blockbench MCP Core 集成冒烟测试（直接加载 createBlockbenchAgent，驱动真实 BAE Electron）
+// 覆盖：spawn/连接、session_start、scene、model patch、texture create/patch、render+图片块、checkpoint、save、GUI 门控。
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
+import { createBlockbenchAgent } from '../index.js'
+import { lintTools } from '../lib/toolschema.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const PACKAGE_ROOT = path.resolve(__dirname, '..')
@@ -14,58 +14,28 @@ const appDir = path.join(REPO_ROOT, 'dist', 'bb-agent-app')
 const electronExe = path.join(REPO_ROOT, 'vendor', 'blockbench', 'node_modules', 'electron', 'dist', process.platform === 'win32' ? 'electron.exe' : 'electron')
 const testRoot = path.join(REPO_ROOT, 'workspace', '_hosttest')
 fs.rmSync(testRoot, { recursive: true, force: true })
-fs.mkdirSync(path.join(testRoot, 'plugin', 'lib'), { recursive: true })
-fs.mkdirSync(path.join(testRoot, 'plugin', 'node_modules', '@deepseek-ai', 'dsh-tools'), { recursive: true })
 fs.mkdirSync(path.join(testRoot, 'logs'), { recursive: true })
-fs.cpSync(path.join(PACKAGE_ROOT, 'index.js'), path.join(testRoot, 'plugin', 'index.js'))
-// 整个 lib/ 一起复制（新增了 viewsheet.js / imageprune.js）
-fs.cpSync(path.join(PACKAGE_ROOT, 'lib'), path.join(testRoot, 'plugin', 'lib'), { recursive: true })
-fs.writeFileSync(path.join(testRoot, 'plugin', 'package.json'), JSON.stringify({ name: 'hosttest-plugin', type: 'module' }, null, 2))
-fs.writeFileSync(path.join(testRoot, 'plugin', 'node_modules', '@deepseek-ai', 'dsh-tools', 'package.json'), JSON.stringify({
-  name: '@deepseek-ai/dsh-tools', version: '0.0.0-test', type: 'module', exports: { '.': './index.js' },
-}, null, 2))
-fs.writeFileSync(path.join(testRoot, 'plugin', 'node_modules', '@deepseek-ai', 'dsh-tools', 'index.js'), 'export const defineTool = (definition) => definition\n')
 
 const results = { ok: false, steps: [] }
 const step = (name, data) => { results.steps.push({ name, data }); console.log(`[hosttest] ✓ ${name}`, data ? JSON.stringify(data).slice(0, 240) : '') }
 const fail = (name, error) => { results.steps.push({ name, error: String(error?.stack ?? error) }); console.error(`[hosttest] ✗ ${name}`, error) }
 
-const tools = new Map()
-const commands = new Map()
-const savedImages = []
-const mockAttachments = {
-  async saveImage({ data, mediaType, name }) {
-    savedImages.push({ bytes: data?.length ?? 0, mediaType, name })
-    return { attachmentId: `att-${savedImages.length}`, mediaType, bytes: data?.length ?? 0, width: 384, height: 384, name }
-  },
-}
-let cleanup = null
-const ctx = {
-  tools: { register(definition) { tools.set(definition.name, definition); return () => tools.delete(definition.name) } },
-  commands: { register(definition) { commands.set(definition.name, definition); return () => commands.delete(definition.name) } },
-  get(name) { return name === 'attachments' ? mockAttachments : undefined },
-  effect(fn) { cleanup = fn(); return () => {} },
-  logger: { info() {}, warn() {} },
-}
-
-const plugin = await import(pathToFileURL(path.join(testRoot, 'plugin', 'index.js')).href)
-await plugin.apply(ctx, {
+const agent = createBlockbenchAgent({
   workspaceRoot: path.join(testRoot, 'workspaces'),
   project: 'demo',
   executable: electronExe,
   appPath: appDir,
   autoStart: true,
+  exposeGuiTools: true,
   connectTimeoutMs: 30000,
   defaultTimeoutMs: 120000,
 })
-step('plugin applied', { tools: [...tools.keys()], commands: [...commands.keys()] })
+const tools = agent.toolsMap
+step('agent initialized', { tools: [...tools.keys()] })
 
-// 工具参数 schema 静态校验。
-// stub defineTool 不做校验，所以这里必须显式补上 —— DSH 只要有一个参数不合法，
-// 整条插件就会 fiberPhase=failed（所有工具与技能一起消失），排查代价极高。
+// 工具参数 schema 静态校验
 {
-  const { lintTools } = await import('../lib/toolschema.js')
-  const lint = lintTools([...tools.values()])
+  const lint = lintTools(agent.tools)
   if (!lint.ok) {
     const detail = lint.errors.map((e) => `${e.tool}: ${e.message}`).join('; ')
     fail('tool schema lint', new Error(detail))
@@ -83,12 +53,7 @@ const exec = async (name, args = {}) => {
 const execRaw = async (name, args = {}) => {
   const def = tools.get(name)
   if (!def) throw new Error(`tool missing: ${name}`)
-  return def.execute(args, { signal: new AbortController().signal, log: { turn: 1, step: 1 } })
-}
-const command = async (name) => {
-  const def = commands.get(name)
-  if (!def) throw new Error(`command missing: ${name}`)
-  return def.handler({ name, args: [], raw: `/${name}` })
+  return def.execute(args, { signal: new AbortController().signal, callId: 'hosttest-1' })
 }
 
 try {
@@ -142,7 +107,7 @@ try {
   const imageBlocks = blocks.filter((b) => b.type === 'image').length
   if (imageBlocks !== render.images.filter((i) => i.attachment).length) throw new Error(`image block mismatch ${imageBlocks}`)
   if (imageBlocks < 2) throw new Error(`expected >=2 image attachments, got ${imageBlocks}`)
-  step('bb_render_views', { images: render.images.length, imageBlocks, savedImages: savedImages.length })
+  step('bb_render_views', { images: render.images.length, imageBlocks })
 
   // ---- 视口实时反馈（docs/07 眼睛 B）
   const look = await exec('bb_look', { cell: 320 })
@@ -330,12 +295,12 @@ try {
   if (!diagnostics?.ok || !diagnostics.runtime?.connected) throw new Error(`bb_diagnostics failed: ${JSON.stringify(diagnostics)}`)
   step('bb_diagnostics', { childPid: diagnostics.runtime.childPid, logs: Object.keys(diagnostics.logs) })
 
-  const show = await command('show')
+  const show = await exec('bb_show_gui', { mode: 'inspect' })
   const blocked = await exec('bb_apply_model_patch', { ops: [{ op: 'add_bone', name: 'GuiBlocked' }] })
   if (blocked?.code !== 'GUI_BUSY') throw new Error(`expected GUI_BUSY while visible, got ${JSON.stringify(blocked)}`)
-  const hide = await command('hide')
-  if (show.kind !== 'success' || hide.kind !== 'success') throw new Error(`show/hide failed: ${show.text} / ${hide.text}`)
-  step('/show + GUI_BUSY + /hide', { show: show.text, hide: hide.text, blocked: blocked.code })
+  const hide = await exec('bb_hide_gui', { resync: true })
+  if (show?.ok === false || hide?.ok === false) throw new Error(`show/hide failed: ${JSON.stringify(show)} / ${JSON.stringify(hide)}`)
+  step('bb_show_gui + GUI_BUSY + bb_hide_gui', { show, hide, blocked: blocked.code })
 
   const closed = await exec('bb_project_close', { force: true })
   if (!closed?.closed) throw new Error(`bb_project_close failed: ${JSON.stringify(closed)}`)
@@ -345,7 +310,7 @@ try {
 } catch (error) {
   fail('hosttest', error)
 } finally {
-  try { cleanup?.() } catch (error) { console.warn('[hosttest] cleanup error', error?.message) }
+  try { await agent.dispose() } catch (error) { console.warn('[hosttest] cleanup error', error?.message) }
   // 等待 electron 退出，避免残留
   await new Promise((r) => setTimeout(r, 1500))
   fs.writeFileSync(path.join(testRoot, 'hosttest-result.json'), JSON.stringify(results, null, 2))

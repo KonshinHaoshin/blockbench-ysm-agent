@@ -1,18 +1,18 @@
 <p align="center">
-  <img src="docs/assets/cover.png" alt="DSH × Blockbench Agent：让 AI 真正走进 Blockbench" width="100%">
+  <img src="docs/assets/cover.png" alt="Blockbench YSM MCP Agent：让任意 AI Harness 真正走进 Blockbench" width="100%">
 </p>
 
-<h1 align="center">DSH × Blockbench Agent</h1>
+<h1 align="center">Blockbench YSM MCP Agent</h1>
 
 <p align="center">
-  <b>让 AI 真正走进 Blockbench：隐藏建模 · 无头渲染 · 像素贴图 · 动画 · YSM 游戏导出</b>
+  <b>让任意 MCP Harness 真正走进 Blockbench：隐藏建模 · 无头渲染 · 像素贴图 · 动画 · YSM 游戏导出</b>
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-0.9.4-59c2ff">
-  <img alt="platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20dsh-1b2a52">
-  <img alt="tools" src="https://img.shields.io/badge/tools-44%20defined%20%2F%2042%20exposed-3d7fd6">
-  <img alt="tests" src="https://img.shields.io/badge/tests-84%2F84%20pass-2ea043">
+  <img alt="version" src="https://img.shields.io/badge/version-1.0.0-59c2ff">
+  <img alt="platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20MCP-1b2a52">
+  <img alt="tools" src="https://img.shields.io/badge/tools-44%20MCP%20tools-3d7fd6">
+  <img alt="deps" src="https://img.shields.io/badge/npm%20deps-0%20zero--dep-2ea043">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-4ade80">
 </p>
 
@@ -20,20 +20,25 @@
   <a href="MANUAL.md"><b>📖 使用手册</b></a> ·
   <a href="SETUP.md"><b>⚙️ 从零搭建</b></a> ·
   <a href="models/togawa-sakiko/README.md"><b>🧩 丰川祥子案例</b></a> ·
-  <a href="packages/dsh-blockbench-agent/skills/blockbench-ysm-artist.md"><b>🎨 建模 Skill</b></a> ·
+  <a href="packages/blockbench-mcp/skills/blockbench-ysm-artist.md"><b>🎨 建模 Skill</b></a> ·
   <a href="HANDOVER.md">交接档案</a> ·
-  <a href="https://github.com/yan-mc/blockbench-ysm-agent/releases">Releases</a>
+  <a href="https://github.com/yan-mc/blockbench-ysm-agent">原仓库</a>
 </p>
 
-> **一句话**：给 dsh 里的 AI 装上“Blockbench 的手和眼睛”——它能用语义工具建 YSM 模型、按像素改贴图、无头渲染自检、做动画、保存/导出并在 Minecraft 里验证；需要人工时 `/show` 把同一窗口交给你。
+> **项目说明**：本仓库基于原项目 [**yan-mc/blockbench-ysm-agent**](https://github.com/yan-mc/blockbench-ysm-agent)（原 DSH × Blockbench Agent）改造而来——**去除了对 DSH / Cordis 宿主的专属依赖，套上零外部依赖的标准 MCP Server（stdio）**，让 Claude Code、Claude Desktop、Cursor、Antigravity、Windsurf、Cline、Zed、OpenCode 等所有支持 MCP 的 AI Harness 都能直接使用全部 Blockbench YSM 建模能力。
 
-> **当前状态（2026-11-08）**：发布版 **0.9.4**（发布包 `bb-agent-0.9.4` zip，10.2MB / 226 文件，已构建并随 GitHub Releases 提供）。44 个 `bb_*` 工具定义 / 42 个实际暴露、5 个命令、1 个 Skill、56 个 bridge 方法 / 7 个事件 / 22 个错误码；单元测试 **84/84**、host-smoke **35 步**、契约 **44/44** 对齐；案例模型 **丰川祥子「旋律的主人」72 骨 / 1182 块 / 303 动画**，`bb_validate` 0 error。GitHub Releases 上的 **0.4.0 为历史发布**；0.9.4 为当前发布。
+> **相比原仓库的改动**：
+> - 移除 `@deepseek-ai/dsh-tools`、`@deepseek-ai/cordis`、`cordis.patch.yml`、DSH Web UI `client.js` 与 DSH 会话裁剪依赖，包目录重构为 `packages/blockbench-mcp/`；
+> - 新增零第三方 npm 依赖的标准 MCP stdio Server（`lib/mcp-server.js` + `bin/blockbench-mcp.js`），完整支持 `tools` / `prompts` / `resources` 与请求取消；
+> - 全部 **44 个 `bb_*` 工具**默认暴露（含 `bb_show_gui` / `bb_hide_gui` 替代原 `/show` `/hide` 命令），渲染图片通过标准 MCP `ImageContent` 直接回传模型；
+> - 原 `blockbench-ysm-artist` 建模 Skill 与参考手册通过 MCP Prompts & Resources 暴露，任意 Harness 均可按需读取；
+> - 默认采用 `autoStart: lazy` 懒启动模式，仅在首次调用 Blockbench 工具时拉起隐藏 Electron，不影响其他对话。
 
 ---
 
 ## ✨ 这个项目是什么
 
-**DSH × Blockbench Agent** 是一个面向 **Minecraft YSM（Yes Steve Model）皮肤/模型** 的 AI 建模工作台。它不是“让模型直接输出一段 JSON”，而是把 Blockbench 变成一个**可被 Agent 语义化操纵、可观察、可回滚、可交付**的后台服务：
+**Blockbench YSM MCP Agent**（基于 [yan-mc/blockbench-ysm-agent](https://github.com/yan-mc/blockbench-ysm-agent) 的 MCP 通用版）是一个面向 **Minecraft YSM（Yes Steve Model）皮肤/模型** 的 AI 建模工作台。它不是“让模型直接输出一段 JSON”，而是把 Blockbench 变成一个**可被任意 MCP Agent 语义化操纵、可观察、可回滚、可交付**的后台服务：
 
 - **Blockbench 被隐藏运行**：Agent 操作真实的 Blockbench 5.2.2（Blockbench Agent Runtime / BAE），不是模拟器；
 - **Agent 不写原始 JSON**：通过 `bb_*` 语义工具操作骨骼、方块、UV、贴图、动画、控制器；
@@ -49,7 +54,7 @@
 
 | 能力 | 说明 |
 |---|---|
-| **隐藏 BAE** | 隐藏 Electron Blockbench 窗口运行；`/show` 显示同一窗口人工接管，`/hide` 交还 Agent 并同步用户改动 |
+| **隐藏 BAE** | 隐藏 Electron Blockbench 窗口运行（默认懒启动）；`bb_show_gui` 显示同一窗口人工接管，`bb_hide_gui` 交还 Agent 并同步用户改动 |
 | **语义建模** | 加/删/改骨骼与方块、批量 patch、`expected_revision` 并发保护、一个 patch 一个 Undo |
 | **像素贴图** | 纹理创建/绘制/导入导出、图层、PBR normal/specular、按颜色 swatch 的像素级编辑 |
 | **无头渲染反馈** | `bb_look` / `bb_render_views` / `bb_orbit` / `bb_camera` / `bb_render_texture`；支持 isolate 局部、多格拼图、参数化相机 |
@@ -60,7 +65,7 @@
 | **检查点/回滚** | `bb_checkpoint` 内嵌当前贴图与 arm 快照，`bb_restore` 回滚 |
 | **YSM 交付** | 创建/打开/保存/`bb_validate`/`bb_export_ysm`（目录 + zip + manifest），保留 303 动画与控制器 |
 | **Agent Team / Skill** | 内置 `blockbench-ysm-artist` 作业手册；主代理只做验收，子代理执行建模/贴图/检查 |
-| **安全与预算** | 编辑/渲染/回滚预算、GUI_BUSY 冻结写操作、渲染 watchdog、图片附件压缩、API key 只从 profile/env 读取 |
+| **安全与预算** | 编辑/渲染/回滚预算、GUI_BUSY 冻结写操作、渲染 watchdog、图片大小护栏、API key 只从环境变量读取 |
 
 ---
 
@@ -68,12 +73,12 @@
 
 ```mermaid
 flowchart LR
-  M["主 Agent / VLM"] --> D["DBA · dsh Host 插件<br/>44 个 bb_* 工具 + 5 命令 + Skill"]
+  M["任意 MCP Harness<br/>Claude Code / Cursor / Antigravity / Cline ..."] -- "MCP (JSON-RPC 2.0 / stdio)" --> D["blockbench-mcp<br/>44 个 bb_* 工具 + Prompts + Resources"]
   D -- "JSON-RPC 2.0 / WebSocket 或 HTTP+SSE" --> B["BABP · Blockbench 插件<br/>renderer 侧"]
   B --> C["Blockbench Core<br/>Project / Cube / Texture / Undo / Preview"]
   B --> Y["YRL · YSM 资源层<br/>骨架 / 规范化 / 导出"]
   C --> R["离屏 Preview<br/>MediaPreview / NoAAPreview"]
-  R --> P["PNG 落盘 / 拼图 / 附件回灌"]
+  R --> P["PNG 落盘 / 拼图 / MCP ImageContent"]
   P --> D
   E["BBAR · 隐藏 Electron 进程"] --- B
 ```
@@ -81,14 +86,14 @@ flowchart LR
 三条关键链路：
 
 1. **语义编辑**：`bb_apply_model_patch` / `bb_texture_patch` → 一个 Undo 事务 → revision+1 → 有界回执。
-2. **无头反馈**：`bb_look` / `bb_render_views` → 离屏 Preview → PNG/拼图 → 附件 → Agent 视觉自检。
-3. **人机协同**：`/show` 显示同一进程 → 冻结 AI 写操作 → 用户手改 → `/hide` → revision resync。
+2. **无头反馈**：`bb_look` / `bb_render_views` → 离屏 Preview → PNG/拼图 → MCP `image` 内容块 → Agent 视觉自检。
+3. **人机协同**：`bb_show_gui` 显示同一进程 → 冻结 AI 写操作 → 用户手改 → `bb_hide_gui` → revision resync。
 
 更细的协议、状态机与工程坑见 [docs/01](docs/01-总体架构与数据流.md)、[docs/02](docs/02-通信协议规范.md)、[docs/04](docs/04-闭环状态机.md)、[docs/05](docs/05-工程难点与避坑指南.md)。
 
 ---
 
-## 🧰 工具面（44 定义 / 42 暴露）
+## 🧰 工具面（44 个 MCP 工具）
 
 机器可读契约：[`spec/tool-manifest.json`](spec/tool-manifest.json) · 协议：[`spec/bridge-methods.json`](spec/bridge-methods.json)（56 方法 / 7 事件 / 22 错误码）。
 
@@ -103,9 +108,10 @@ flowchart LR
 | 规格 | `bb_spec_save` `bb_spec_load` | 建模规格与构建计划 |
 | 分层 | `bb_seg_probe` `bb_seg_t3` `bb_seg_install` `bb_seg_lite` `bb_seg_run` | T3 云端 / T2 / T1 参考与三视图 |
 | 动画 | `bb_animation_create` `bb_animation_patch` `bb_animation_delete` `bb_animation_list` | 关键帧 / 控制器 |
+| 窗口 | `bb_show_gui` `bb_hide_gui` | 显示/隐藏后台 Blockbench 窗口，人机交接 |
 | 交付 | `bb_validate` `bb_save_project` `bb_export_ysm` | 校验 / 保存 / YSM 导出 |
 
-> `bb_show_gui` / `bb_hide_gui` 有定义但默认不暴露，由 `/show` `/hide` 命令接管；完整参数/错误/预算见 [docs/03](docs/03-Tool-API-清单.md) 与 `spec/tool-manifest.json`。
+> 完整参数/错误/预算见 [docs/03](docs/03-Tool-API-清单.md) 与 `spec/tool-manifest.json`；此外 MCP Server 还提供 `blockbench-ysm-artist` 等 4 个 Prompts 及 4 个 Resources。
 
 ---
 
@@ -185,13 +191,35 @@ git clone --depth 1 --branch v2.6.0 https://github.com/YesSteveModel/YSM-Utils-P
 # 2) 组装隐藏 BAE
 node packages/bb-agent-runtime/scripts/assemble.mjs
 
-# 3) 装 dsh 插件（在 DSH 中执行）
-plugin_manager install_bundle target=<仓库目录>/packages/dsh-blockbench-agent
+# 3) 在任意 MCP Harness 中接入（零 npm 依赖，直接跑 stdio）
 ```
 
-安装后：`/bb-status` 查看连接，`/bb-start` 手动启动，`/bb-help` 列出工具。详细配置（`workspaceRoot` / `executable` / `appPath` / `pluginPath`）见 [SETUP.md](SETUP.md)。
+在 **Claude Desktop / Cursor / Antigravity / Windsurf / Cline** 等工具的 MCP 配置文件中加入：
 
-> **API key 只放 dsh profile / 环境变量**（`nanoBananaApiKey` 或 `GEMINI_API_KEY`）。仓库里的 `cordis.patch.yml` 只有占位符，**不会提交任何真实 key**。
+```json
+{
+  "mcpServers": {
+    "blockbench-ysm": {
+      "command": "node",
+      "args": ["<仓库目录>/packages/blockbench-mcp/bin/blockbench-mcp.js"],
+      "env": {
+        "BB_WORKSPACE_ROOT": "<仓库目录>/models",
+        "BB_PROJECT": "default"
+      }
+    }
+  }
+}
+```
+
+或在 **Claude Code** 中一行添加：
+
+```powershell
+claude mcp add blockbench-ysm -- node "<仓库目录>/packages/blockbench-mcp/bin/blockbench-mcp.js" --workspace-root "<仓库目录>/models" --project default
+```
+
+接入后，BAE 默认采用 **lazy 启动**（仅在首次调用 Blockbench 建模/渲染工具时自动拉起隐藏 Electron，不影响其他对话）；详细环境变量与 CLI 参数见 [SETUP.md](SETUP.md)。
+
+> **API key 只放环境变量**（`GEMINI_API_KEY` / `BB_NANO_BANANA_API_KEY`），**绝不提交任何真实 key**。
 
 ---
 
@@ -224,7 +252,7 @@ plugin_manager install_bundle target=<仓库目录>/packages/dsh-blockbench-agen
 ├─ spec/                      # 机器可读契约 + 生成器
 ├─ packages/
 │  ├─ bb-agent-runtime/       # BAE：隐藏 Electron + bridge + 构建脚本
-│  └─ dsh-blockbench-agent/   # dsh Host 插件：44 工具 + 5 命令 + Skill + Client pill
+│  └─ blockbench-mcp/         # 独立零依赖 MCP Server：44 工具 + Prompts + Resources + CLI
 ├─ models/togawa-sakiko/      # 案例模型工作区（pack/ 随仓库，artifacts/refs/exports 本地）
 └─ tools/ research/ media/    # 分析脚本 / 源码研究 / 宣传素材
 ```
@@ -235,15 +263,15 @@ plugin_manager install_bundle target=<仓库目录>/packages/dsh-blockbench-agen
 
 | 项 | 结果 |
 |---|---|
-| 单元测试 | **84/84**（7 个 `*.test.mjs`） |
-| host-smoke | **35 步**，schema lint 42 工具 |
+| 单元测试 & MCP 测试 | **77/77**（7 个 `*.test.mjs`，含 MCP 协议与 stdio 子进程测试） |
+| host-smoke | **35 步**，schema lint 44 工具 |
 | 契约 | `spec/tool-manifest.json` 44 工具；`spec/bridge-methods.json` 56/7/22；`generate_spec.py` 重跑 0 diff |
 | 模型校验 | 丰川祥子 v7：`bb_validate` strict 0 error（3 个已知 warning：512 贴图 ×2、可选 ViewLocator） |
 | 导出 | 32 条目 zip + export-manifest（逐文件 sha256） |
 
 ```powershell
-node --test packages/dsh-blockbench-agent/test/*.test.mjs
-node packages/dsh-blockbench-agent/test/host-smoke.mjs
+node --test packages/blockbench-mcp/test/*.test.mjs
+node packages/blockbench-mcp/test/host-smoke.mjs
 python spec/generate_spec.py
 ```
 
@@ -262,7 +290,7 @@ python spec/generate_spec.py
 | T3 Nano Banana Pro | [docs/24](docs/24-立绘转三视图与拆解方案调研.md)、[docs/25](docs/25-NanoBananaPro-T3云端拆解接入.md) |
 | 建模方法/语料规律 | [docs/21 总纲](docs/21-现代化建模总纲.md)、[21a 衣服/裙](docs/21a-衣服与裙子结构.md)、[21b 身体](docs/21b-身体曲线塑造.md)、[21c 头发/面部](docs/21c-头发与面部.md) |
 | 眼睛/头发/角实证 | [docs/23](docs/23-眼睛头发与角实证分析.md) |
-| 建模 Skill | [blockbench-ysm-artist.md](packages/dsh-blockbench-agent/skills/blockbench-ysm-artist.md) |
+| 建模 Skill | [blockbench-ysm-artist.md](packages/blockbench-mcp/skills/blockbench-ysm-artist.md) |
 | 案例复盘 | [models/togawa-sakiko/README.md](models/togawa-sakiko/README.md) · [V7 报告](models/togawa-sakiko/V7-FINAL-REPORT.md) |
 | 历史设计基线 | [docs/archive/README-design-baseline-2026-10.md](docs/archive/README-design-baseline-2026-10.md) |
 
@@ -280,7 +308,8 @@ python spec/generate_spec.py
 
 ## 📄 许可与声明
 
-- 本仓库原创代码/文档：**MIT**（插件部分）；BAE 衍生自 **Blockbench 5.2.2（GPL-3.0-or-later）**，分发时随包提供源码/修改说明与许可证，不暗示官方背书。
+- **上游致谢**：本仓库基于 [**yan-mc/blockbench-ysm-agent**](https://github.com/yan-mc/blockbench-ysm-agent)（MIT）进行去 DSH 化与 MCP 封装改造，原项目的核心架构、BAE 运行时、YSM 建模方法论与案例均来自上游仓库。
+- 本仓库原创/改写代码与文档：**MIT**（MCP Server 部分）；BAE 衍生自 **Blockbench 5.2.2（GPL-3.0-or-later）**，分发时随包提供源码/修改说明与许可证，不暗示官方背书。
 - **YSM-Utils-Plugins**（MIT）：复用其规范化规则时保留版权声明。
 - **Minecraft / YSM**：遵守 Mojang EULA 与 YSM 许可，不分发游戏本体资产。
 - 角色「丰川祥子」及参考图版权归原权利方；仓库内的模型/展示图仅用于技术案例，参考图本身不随仓库分发。

@@ -1,14 +1,12 @@
 # SETUP · 从仓库到可运行环境
 
-> 目标：在一台干净的 Windows 机器上，从 clone 仓库开始，重建 `vendor/`、`dist/`，并把插件装进 DSH profile。
-> 当前版本基线：**0.9.4** / Blockbench **5.2.2** / YSM-Utils-Plugins **2.6.0** / Node ≥ 20。
+> 目标：在一台干净的 Windows 机器上，从 clone 仓库开始，重建 `vendor/`、`dist/`，并把 `blockbench-mcp` 接入任意支持 MCP 的 AI Harness。
+> 当前版本基线：**1.0.0** / Blockbench **5.2.2** / YSM-Utils-Plugins **2.6.0** / Node ≥ 20。
 
 ## 0. 前置
 
 - Windows 10/11 x64
-- **Node.js ≥ 20**：优先用 DSH 自带的 Node（无需全局安装）：
-  `<DSH 自带 node>`
-  如果系统有 `node`（≥20）也可以直接用；后文用 `node` 代指其一。
+- **Node.js ≥ 20**（MCP Server 零外部 npm 依赖，直接由 `node` 运行）
 - **pnpm**（用于安装上游 Blockbench 依赖）
 - **Python 3.10+**：仅用于生成 `spec/` 契约（`python spec/generate_spec.py`）
 - 可选：Java 17 + Minecraft Java 1.20.1（仅游戏内加载验证需要；仓库不再自带 `game-test/`）
@@ -68,60 +66,52 @@ node packages/bb-agent-runtime/scripts/assemble.mjs
 ## 5. 快速验证（可选但推荐）
 
 ```powershell
-node --test packages/dsh-blockbench-agent/test/*.test.mjs   # 84 项
-node packages/dsh-blockbench-agent/test/host-smoke.mjs      # 35 步 / 42 工具 schema lint
-python spec/generate_spec.py                                # 契约重生成，应 0 diff
+node --test packages/blockbench-mcp/test/*.test.mjs   # 单元测试 + MCP 协议/stdio 集成测试
+node packages/blockbench-mcp/test/host-smoke.mjs      # BAE 全工具集成冒烟（需已 assemble）
+python spec/generate_spec.py                          # 契约重生成，应 0 diff
 ```
 
 `npm run test` 跑全量回归（会生成 M0/e2e/hosttest 产物到 `workspace/`）。
 
-## 6. 安装 dsh Host 插件
+## 6. 接入任意 MCP Harness
 
-### 6.1 确认配置
+### 6.1 通用 MCP 配置（Claude Desktop / Cursor / Antigravity / Windsurf / Cline 等）
 
-编辑 `packages/dsh-blockbench-agent/cordis.patch.yml` 的 `config`（本机默认已配好）：
+在你的 Harness MCP 配置中加入：
 
-```yaml
-- insert:
-    - id: blockbench-agent
-      name: '@local/dsh-blockbench-agent'
-      config:
-        workspaceRoot: '<仓库目录>/models'                        # 模型根目录（按本机填）
-        project: 'togawa-sakiko'                                  # 当前模型目录名
-        autoStart: true
-        executable: '<仓库目录>/vendor/blockbench/node_modules/electron/dist/electron.exe'
-        appPath: '<仓库目录>/dist/bb-agent-app'
-        pluginPath: '<仓库目录>/dist/bb-agent-app/agent/bb-agent-bridge.js'
-        exposeGuiTools: false
-        bridgeTransport: auto
+```json
+{
+  "mcpServers": {
+    "blockbench-ysm": {
+      "command": "node",
+      "args": ["<仓库目录>/packages/blockbench-mcp/bin/blockbench-mcp.js"],
+      "env": {
+        "BB_WORKSPACE_ROOT": "<仓库目录>/models",
+        "BB_PROJECT": "togawa-sakiko"
+      }
+    }
+  }
+}
 ```
 
-> `workspaceRoot` + `project` 决定工作区 `<workspaceRoot>/<project>`；所有 `bb_project_open({pack_dir})` 都相对它。
+> - `BB_WORKSPACE_ROOT` + `BB_PROJECT` 决定工作区 `<workspaceRoot>/<project>`；所有 `bb_project_open({pack_dir})` 都相对它。
+> - `BB_EXECUTABLE`、`BB_APP_PATH`、`BB_PLUGIN_PATH` 在仓库内会自动从 `vendor/blockbench` 和 `dist/bb-agent-app` 探测，无需手动填写；如需指定外部路径可通过环境变量或 CLI 参数（`--help` 查看全部选项）覆盖。
+> - 默认 `BB_AUTO_START=lazy`：仅在首次调用需要 Blockbench 的工具时自动拉起隐藏 Electron；设为 `true` 启动即拉起，`false` 等待外部 BAE 连接。
+> - 可选 T3 云端拆解：在 `env` 中追加 `GEMINI_API_KEY`（或 `BB_NANO_BANANA_PROVIDER=apiyi` + `BB_NANO_BANANA_API_KEY`）。
 
-### 6.2 安装 bundle（link 方式）
+### 6.2 Claude Code 一行注册
 
-在 DSH 中执行：
-
-```text
-plugin_manager install_bundle target=<仓库目录>/packages/dsh-blockbench-agent
+```powershell
+claude mcp add blockbench-ysm -- node "<仓库目录>/packages/blockbench-mcp/bin/blockbench-mcp.js" --workspace-root "<仓库目录>/models" --project togawa-sakiko
 ```
-
-已安装过时先移除再装：
-
-```text
-plugin_manager remove_bundle target=@local/dsh-blockbench-agent
-plugin_manager install_bundle target=<仓库目录>/packages/dsh-blockbench-agent
-```
-
-安装后插件行应显示 active。若改过 `dist` 需重启 BAE：`plugin_manager remove_bundle` → `install_bundle`，或先 `/bb-status` 停 BAE。
 
 ### 6.3 启动与验证
 
-```text
-/bb-status        # 或调用 bb_session_status；首次启动 BAE 可能需要数秒
-/bb-start         # autoStart=false 时手动启动
-/bb-help          # 列出工具
-```
+接入后在对话中让 Agent 调用 `bb_diagnostics` 或 `bb_session_status` 即可检查状态；需要人工查看/手动修改模型时让 Agent 调用 `bb_show_gui`，改完后调用 `bb_hide_gui` 同步改动。
+
+同时 MCP Server 还暴露了：
+- **Prompts**：`blockbench-ysm-artist`（完整建模作业手册）、`bb-show-gui`、`bb-hide-gui`、`bb-status`
+- **Resources**：`blockbench://skills/blockbench-ysm-artist`、`blockbench://reference/playbook`、`blockbench://reference/ysm-corpus-rules`、`blockbench://status`
 
 `gpu_ok: true` 表示离屏渲染可用。
 

@@ -1,0 +1,31 @@
+{
+  "name": "blockbench-ysm-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone MCP server for Blockbench YSM modeling/texturing/animation with headless render feedback — works with any MCP harness",
+  "license": "MIT",
+  "bin": {
+    "blockbench-mcp": "./bin/blockbench-mcp.js"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./mcp": "./lib/mcp-server.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "files": [
+    "index.js",
+    "bin/",
+    "lib/",
+    "locale/*.json",
+    "icon.svg",
+    "skills/*.md",
+    "reference/*.md",
+    "assets/",
+    "README.md"
+  ]
+}

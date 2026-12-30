@@ -8,7 +8,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { createWsServer } from '../../dsh-blockbench-agent/lib/ws-server.js'
+import { createWsServer } from '../../blockbench-mcp/lib/ws-server.js'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(HERE, '..', '..', '..')

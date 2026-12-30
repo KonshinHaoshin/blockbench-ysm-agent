@@ -7,7 +7,7 @@ import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { randomBytes, createHash } from 'node:crypto'
-import { createWsServer } from '../../dsh-blockbench-agent/lib/ws-server.js'
+import { createWsServer } from '../../blockbench-mcp/lib/ws-server.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const PACKAGE_ROOT = path.resolve(__dirname, '..')

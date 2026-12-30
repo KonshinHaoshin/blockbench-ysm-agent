@@ -8,22 +8,22 @@
 | 包 | 作用 | 状态 |
 |---|---|---|
 | `bb-agent-runtime/` | BAE：隐藏 Blockbench Agent Runtime（Electron main/preload/bridge plugin/selftest/构建脚本） | 可用；bridge 实现 **56 个 JSON-RPC 方法 / 7 事件 / 22 错误码** |
-| `dsh-blockbench-agent/` | dsh Host 插件 bundle：**44 个 `bb_*` 定义（42 个默认暴露）** + 5 个命令 + Skill + 双传输（WS/HTTP+SSE）+ 进程监管 + 图片缩略图 | host-smoke 35 步通过；**以 link 方式安装并激活** |
+| `blockbench-mcp/` | 独立零依赖 MCP Server：**44 个 `bb_*` 工具** + MCP Prompts/Resources + 双传输（WS/HTTP+SSE）+ 进程监管 + 原生 MCP ImageContent | 可直接接入 Claude Code / Cursor / Antigravity / Windsurf / Cline 等任意 MCP Harness |
 
 ## 常用命令（在仓库根目录执行）
 
-> `node` 不在 PATH 时用 DSH 自带：
-> `$node = '<DSH 自带 node>'`
-
 ```powershell
+# 0) 启动 MCP Server（stdio 模式，供 MCP 客户端拉起）
+node packages/blockbench-mcp/bin/blockbench-mcp.js --help
+
 # 1) 组装 BAE（需要先完成 vendor/blockbench 的 pnpm install + build-electron）
 node packages/bb-agent-runtime/scripts/assemble.mjs
 
-# 2) 单元测试：7 个 *.test.mjs，共 84 项
-node --test packages/dsh-blockbench-agent/test/*.test.mjs
+# 2) 单元测试 + MCP 协议/stdio 测试
+node --test packages/blockbench-mcp/test/*.test.mjs
 
-# 3) dsh Host 插件集成冒烟（mock ctx，真实 spawn BAE；35 步 / 42 工具 schema lint）
-node packages/dsh-blockbench-agent/test/host-smoke.mjs
+# 3) Core 全工具集成冒烟（真实 spawn BAE）
+node packages/blockbench-mcp/test/host-smoke.mjs
 
 # 4) BAE <-> 协议端到端（创建 YSM 默认包→建模→贴图→渲染→保存→导出）
 node packages/bb-agent-runtime/scripts/e2e.mjs
