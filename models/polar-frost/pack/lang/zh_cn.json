@@ -1,0 +1,19 @@
+{
+ "metadata.name": "霜雪 · 极地舰装",
+ "metadata.tips": "紫发、雪绒大衣与极地熊爪舰装",
+ "metadata.authors.0.name": "konshinhaoshin",
+ "metadata.authors.0.role": "作者",
+ "metadata.authors.0.comment": "Polar Frost",
+ "properties.extra_animation.extra0": "诹访大舞",
+ "properties.extra_animation.extra1": "挥手",
+ "properties.extra_animation.extra2": "拍手",
+ "properties.extra_animation.extra3": "YES",
+ "properties.extra_animation.extra4": "NO",
+ "properties.extra_animation.extra5": "耶",
+ "properties.extra_animation.extra6": "摆手",
+ "properties.extra_animation.extra7": "跳舞",
+ "properties.extra_animation_buttons.extra_config.config_forms.0.title": "头饰",
+ "properties.extra_animation_buttons.extra_config.config_forms.0.description": "用来显示或开启玩家头饰",
+ "files.player.texture.default": "默认",
+ "files.player.texture.blue": "蓝色"
+}

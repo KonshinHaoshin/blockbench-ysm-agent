@@ -1,0 +1,92 @@
+{
+  "spec": 2,
+  "metadata": {
+    "name": "Polar Frost",
+    "tips": "Polar Frost | Winter Fleet",
+    "license": {
+      "type": "CC 0"
+    },
+    "authors": [
+      {
+        "name": "konshinhaoshin",
+        "role": "Author",
+        "avatar": "avatar/null.png",
+        "comment": "Generated via Blockbench YSM MCP"
+      }
+    ]
+  },
+  "properties": {
+    "height_scale": 0.7,
+    "width_scale": 0.7,
+    "preview_animation": "gui",
+    "disable_preview_rotation": true,
+    "gui_no_lighting": false,
+    "gui_foreground": "textures/gui/foreground.png",
+    "gui_background": "textures/gui/background.png",
+    "default_texture": "default",
+    "render_layers_first": false,
+    "free": true
+  },
+  "files": {
+    "player": {
+      "model": {
+        "main": "models/main.json",
+        "arm": "models/arm.json"
+      },
+      "animation": {
+        "main": "animations/main.animation.json",
+        "arm": "animations/arm.animation.json",
+        "extra": "animations/extra.animation.json",
+        "tac": "animations/tac.animation.json",
+        "carryon": "animations/carryon.animation.json",
+        "parcool": "animations/parcool.animation.json",
+        "swem": "animations/swem.animation.json",
+        "slashblade": "animations/slashblade.animation.json",
+        "tlm": "animations/tlm.animation.json",
+        "fp_arm": "animations/fp.arm.animation.json"
+      },
+      "animation_controllers": [
+        "controller/main.animation_controllers.json"
+      ],
+      "texture": [
+        "textures/default.png"
+      ]
+    },
+    "projectiles": [
+      {
+        "match": [
+          "minecraft:arrow"
+        ],
+        "model": "models/arrow.json",
+        "animation": "animations/arrow.animation.json",
+        "texture": "textures/arrow.png"
+      },
+      {
+        "match": [
+          "minecraft:fishing_bobber"
+        ],
+        "model": "models/fishing_bobber.json",
+        "texture": "textures/fishing_bobber.png"
+      }
+    ],
+    "vehicles": [
+      {
+        "match": [
+          "minecraft:boat"
+        ],
+        "model": "models/boat.json",
+        "animation": "animations/boat.animation.json",
+        "texture": "textures/boat.png"
+      },
+      {
+        "match": [
+          "minecraft:minecart"
+        ],
+        "model": "models/minecart.json",
+        "texture": "textures/minecart.png"
+      }
+    ],
+    "sound_path": "sounds",
+    "function_path": "functions"
+  }
+}
